@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#06101d" />
+    <meta name="description" content="MicroGenesis — protótipo de evolução e organização de uma colônia microscópica." />
+    <title>MicroGenesis — MVP</title>
+  </head>
+  <body>
+    <div id="app">
+      <main id="game" aria-label="Ambiente microscópico jogável"></main>
+
+      <header class="hud top-hud">
+        <div class="brand">
+          <i class="brand-mark" aria-hidden="true"><span></span></i>
+          <div>
+            <strong>MicroGenesis</strong>
+            <span>A Mente da Colônia</span>
+          </div>
+        </div>
+        <div class="stats" aria-label="Recursos da colônia">
+          <span class="resource energy-resource"><i>ϟ</i><small>Energia</small><b id="energy">110</b></span>
+          <span class="resource matter-resource"><i>◆</i><small>Biomassa</small><b id="matter">0</b></span>
+          <span class="resource cells-resource"><i>◉</i><small>População</small><b id="cells">1</b></span>
+        </div>
+        <div class="phase-badge"><small>Estágio evolutivo</small><b id="phase">Célula</b></div>
+      </header>
+
+      <aside class="mission-panel" aria-live="polite">
+        <div class="mission-heading">
+          <i class="mission-icon" aria-hidden="true">⌁</i>
+          <div><span class="eyebrow">Impulso da colônia</span><strong id="objective-title">Coletar 40 de matéria</strong></div>
+          <span id="objective-progress">0 / 40</span>
+        </div>
+        <div class="progress-track"><div id="objective-bar" class="progress-bar"></div></div>
+        <div class="role-counts" aria-label="Composição da linhagem">
+          <span><i class="role-dot generalist"></i> G <b id="role-generalist-count">1</b></span>
+          <span><i class="role-dot explorer"></i> E <b id="role-explorer-count">0</b></span>
+          <span><i class="role-dot builder"></i> C <b id="role-builder-count">0</b></span>
+        </div>
+        <div class="status-row">
+          <span id="status-quorum" class="status-chip">Quorum inativo</span>
+          <span id="status-biofilm" class="status-chip">Biofilme inativo</span>
+        </div>
+      </aside>
+
+      <section class="control-dock" aria-label="Controles da colônia">
+        <div class="dock-cap" aria-hidden="true"><span></span></div>
+        <div class="role-selector">
+          <span class="dock-label">Casta da próxima divisão</span>
+          <button type="button" class="role-button selected" data-role="generalist" aria-label="Casta generalista" aria-pressed="true">
+            <i class="cell-glyph generalist-glyph">G</i><span>Generalista<small>Equilíbrio</small></span><kbd>1</kbd>
+          </button>
+          <button type="button" class="role-button" data-role="explorer" aria-label="Casta exploradora" aria-pressed="false">
+            <i class="cell-glyph explorer-glyph">E</i><span>Exploradora<small>Alcance</small></span><kbd>2</kbd>
+          </button>
+          <button type="button" class="role-button" data-role="builder" aria-label="Casta construtora" aria-pressed="false">
+            <i class="cell-glyph builder-glyph">C</i><span>Construtora<small>Matriz</small></span><kbd>3</kbd>
+          </button>
+        </div>
+        <div class="adaptation-selector">
+          <span class="dock-label">Pressão seletiva</span>
+          <button type="button" data-adaptation="motile" aria-pressed="false"><i>≈</i><span>Motilidade<small>Rápida / voraz</small></span><kbd>4</kbd></button>
+          <button type="button" class="selected" data-adaptation="efficient" aria-pressed="true"><i>✦</i><span>Eficiência<small>Lenta / fértil</small></span><kbd>5</kbd></button>
+          <button type="button" data-adaptation="resistant" aria-pressed="false"><i>⬡</i><span>Resistência<small>Forte / pesada</small></span><kbd>6</kbd></button>
+        </div>
+        <div class="action-buttons">
+          <button id="action-divide" type="button" class="primary-action"><i class="divide-glyph"><span></span></i><span>Dividir<small>18 ◆ · 12 ϟ</small></span><kbd>Espaço</kbd></button>
+          <button id="action-quorum" type="button" aria-label="Emitir quorum"><i>◌</i><span>Quorum</span><kbd>Q</kbd></button>
+          <button id="action-biofilm" type="button" aria-label="Alternar biofilme"><i>⬢</i><span>Biofilme</span><kbd>B</kbd></button>
+          <button id="action-pause" type="button" aria-label="Pausar"><i>Ⅱ</i><span>Pausar</span><kbd>P</kbd></button>
+          <button id="action-restart" type="button" aria-label="Reiniciar"><i>↻</i><span>Reiniciar</span><kbd>R</kbd></button>
+        </div>
+      </section>
+
+      <aside class="movement-help">
+        <div class="key-cluster" aria-hidden="true"><kbd>W</kbd><span><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span></div>
+        <div><strong>Navegue pelo gradiente</strong><span>WASD · setas · clique no ambiente</span></div>
+      </aside>
+
+      <div id="message" class="message" role="status" aria-live="polite"></div>
+
+      <section id="end-panel" class="end-panel" aria-live="assertive">
+        <div>
+          <span class="eyebrow">Resultado do experimento</span>
+          <h1 id="end-title">Primeira colônia estabilizada</h1>
+          <p id="end-description"></p>
+          <button id="end-restart" type="button">Reiniciar experimento</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
