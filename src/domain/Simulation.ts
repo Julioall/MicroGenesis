@@ -7,10 +7,21 @@ import type {
   NutrientState,
   ObjectiveSnapshot,
   PredatorState,
+  RivalCellState,
+  MemoryTraceState,
+  ColonyState,
   SimulationEvent,
   SimulationSnapshot,
   Vec2,
 } from './model';
+import { selectRivalTarget } from './rivalLogic';
+import { resolveColonyInteraction, resolveLongRangeBias, resolveMemoryBias, resolveSignalBias, type LocalSignal, type MemoryTrace } from './policies';
+
+type ChemicalTrail = Vec2 & {
+  intensity: number;
+  ttl: number;
+  radius: number;
+};
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const length = (x: number, y: number) => Math.hypot(x, y);
@@ -20,6 +31,8 @@ export class Simulation {
   readonly cells: CellState[] = [];
   readonly nutrients: NutrientState[] = [];
   readonly predators: PredatorState[] = [];
+  readonly rivals: RivalCellState[] = [];
+  readonly colonies: ColonyState[] = [];
 
   energy = 110;
   matter = 0;
@@ -37,10 +50,14 @@ export class Simulation {
   private moveTarget: Vec2 | null = null;
   private nutrientSpawnTimer = 0;
   private predatorSpawnTimer = 0;
+  private rivalSpawnTimer = 0;
   private previousPhase: GamePhase = 'Célula';
   private objectiveIndex = 0;
   private totalMatterCollected = 0;
   private stableColonyTime = 0;
+  private chemicalTrails: ChemicalTrail[] = [];
+  private localSignals: LocalSignal[] = [];
+  private memoryTraces: MemoryTraceState[] = [];
 
   constructor() {
     this.reset();
@@ -50,6 +67,8 @@ export class Simulation {
     this.cells.splice(0);
     this.nutrients.splice(0);
     this.predators.splice(0);
+    this.rivals.splice(0);
+    this.colonies.splice(0);
     this.events.splice(0);
 
     this.energy = 110;
@@ -66,21 +85,29 @@ export class Simulation {
     this.moveTarget = null;
     this.nutrientSpawnTimer = 0;
     this.predatorSpawnTimer = 0;
+    this.rivalSpawnTimer = 0;
     this.previousPhase = 'Célula';
     this.objectiveIndex = 0;
     this.totalMatterCollected = 0;
     this.stableColonyTime = 0;
+    this.chemicalTrails.splice(0);
+    this.localSignals.splice(0);
+    this.memoryTraces.splice(0);
 
     this.spawnCell(WORLD.width / 2, WORLD.height / 2, 'generalist', 'efficient', true);
     for (let i = 0; i < 24; i += 1) this.spawnNutrientNear(WORLD.width / 2, WORLD.height / 2, 460);
     for (let i = 0; i < 52; i += 1) this.spawnNutrient();
     this.spawnPredatorNear(WORLD.width / 2, WORLD.height / 2, 510);
     for (let i = 0; i < 3; i += 1) this.spawnPredator();
+    for (let i = 0; i < 2; i += 1) this.spawnRivalNear(WORLD.width / 2, WORLD.height / 2, 680);
+    this.spawnColony(WORLD.width * 0.3, WORLD.height * 0.3, 10, 'host');
+    this.spawnColony(WORLD.width * 0.7, WORLD.height * 0.7, 8, 'guest');
 
     this.pushMessage('Siga os gradientes verdes. Colete matéria e preserve energia.', 3600);
   }
 
   get phase(): GamePhase {
+    if (this.cells.length >= 8 && this.colonies.length >= 2 && this.stableColonyTime >= 20) return 'Rede';
     if (this.cells.length >= 8) return 'Colônia';
     if (this.cells.length >= 3) return 'Linhagem';
     return 'Célula';
@@ -176,7 +203,7 @@ export class Simulation {
   toggleBiofilm(): void {
     if (this.gameOver || this.paused) return;
     const builders = this.roleCounts.builder;
-    if (!this.biofilm && (this.phase !== 'Colônia' || builders < 2)) {
+    if (!this.biofilm && ((this.phase !== 'Colônia' && this.phase !== 'Rede') || builders < 2)) {
       this.pushMessage('Biofilme exige fase Colônia e pelo menos 2 construtoras.');
       return;
     }
@@ -197,9 +224,15 @@ export class Simulation {
     const dt = Math.min(deltaSeconds, 0.04);
     this.updateLeader(dt);
     this.updateFollowers(dt);
+    this.updateChemicalTrails(dt);
+    this.emitChemicalTrails();
     this.updatePredators(dt);
+    this.updateRivals(dt);
+    this.updateColonies(dt);
+    this.updateLocalSignals(dt);
     this.resolveNutrientCollisions();
     this.resolvePredatorAttacks();
+    this.resolveRivalContacts();
     this.updateEconomy(dt);
     this.updateSpawning(dt);
     this.checkPhaseChange();
@@ -347,8 +380,29 @@ export class Simulation {
       const targetDistance = Math.max(length(dx, dy), 0.001);
       const quorumMultiplier = this.quorumActive ? 1.35 : 1;
       const biofilmMultiplier = this.biofilm ? 0.55 : 1;
-      const desiredVx = (dx / targetDistance) * config.followerSpeed * adaptation.speed * quorumMultiplier * biofilmMultiplier;
-      const desiredVy = (dy / targetDistance) * config.followerSpeed * adaptation.speed * quorumMultiplier * biofilmMultiplier;
+      const signalBias = this.localSignals.reduce(
+        (sum, signal) => {
+          const bias = resolveSignalBias(signal, cell, cell.role);
+          return { x: sum.x + bias.x, y: sum.y + bias.y };
+        },
+        { x: 0, y: 0 },
+      );
+      const memoryBias = this.memoryTraces.reduce(
+        (sum, trace) => {
+          const bias = resolveMemoryBias(trace as MemoryTrace, cell, cell.role);
+          return { x: sum.x + bias.x, y: sum.y + bias.y };
+        },
+        { x: 0, y: 0 },
+      );
+      const longRangeBias = this.localSignals.reduce(
+        (sum, signal) => {
+          const bias = resolveLongRangeBias(signal, cell, cell.role);
+          return { x: sum.x + bias.x, y: sum.y + bias.y };
+        },
+        { x: 0, y: 0 },
+      );
+      const desiredVx = ((dx / targetDistance) * config.followerSpeed + signalBias.x * 0.55 + memoryBias.x * 0.38 + longRangeBias.x * 0.45) * adaptation.speed * quorumMultiplier * biofilmMultiplier;
+      const desiredVy = ((dy / targetDistance) * config.followerSpeed + signalBias.y * 0.55 + memoryBias.y * 0.38 + longRangeBias.y * 0.45) * adaptation.speed * quorumMultiplier * biofilmMultiplier;
       const response = 1 - Math.pow(this.quorumActive ? 0.0005 : 0.02, dt);
 
       cell.vx += (desiredVx - cell.vx) * response;
@@ -365,16 +419,34 @@ export class Simulation {
   private updatePredators(dt: number): void {
     this.predators.forEach((predator) => {
       predator.attackCooldown = Math.max(0, predator.attackCooldown - dt);
-      const target = this.closestCell(predator, 560);
+
+      const scentDirection = this.sampleChemicalGradient(predator);
+      const target = this.closestCell(predator, 260);
+      let desiredVx = scentDirection.x * 74;
+      let desiredVy = scentDirection.y * 74;
+
       if (target) {
         const dx = target.x - predator.x;
         const dy = target.y - predator.y;
         const targetDistance = Math.max(length(dx, dy), 0.001);
-        const desiredVx = (dx / targetDistance) * 78;
-        const desiredVy = (dy / targetDistance) * 78;
-        predator.vx += (desiredVx - predator.vx) * (1 - Math.pow(0.15, dt));
-        predator.vy += (desiredVy - predator.vy) * (1 - Math.pow(0.15, dt));
+        if (targetDistance < 130) {
+          const targetBias = clamp((130 - targetDistance) / 130, 0.05, 0.22);
+          desiredVx += (dx / targetDistance) * 20 * targetBias;
+          desiredVy += (dy / targetDistance) * 20 * targetBias;
+        }
       }
+
+      const drift = Math.sin(this.currentTime * 1.4 + predator.id * 0.8) * 8;
+      const crossDrift = Math.cos(this.currentTime * 0.95 + predator.id * 0.6) * 7;
+      desiredVx += drift;
+      desiredVy += crossDrift;
+
+      predator.vx += (desiredVx - predator.vx) * (1 - Math.pow(0.14, dt));
+      predator.vy += (desiredVy - predator.vy) * (1 - Math.pow(0.14, dt));
+
+      const speed = Math.min(length(predator.vx, predator.vy), 72);
+      predator.vx = (predator.vx / Math.max(1, length(predator.vx, predator.vy))) * speed;
+      predator.vy = (predator.vy / Math.max(1, length(predator.vx, predator.vy))) * speed;
 
       predator.x += predator.vx * dt;
       predator.y += predator.vy * dt;
@@ -460,6 +532,14 @@ export class Simulation {
       this.predatorSpawnTimer = 0;
       this.spawnPredator();
     }
+
+    if (this.phase === 'Célula') return;
+    this.rivalSpawnTimer += dt;
+    if (this.rivalSpawnTimer >= 11 && this.rivals.length < 4) {
+      this.rivalSpawnTimer = 0;
+      this.spawnRivalNear(WORLD.width / 2, WORLD.height / 2, 720);
+      this.pushMessage('Uma segunda linhagem rival começou a explorar o ambiente.', 3400);
+    }
   }
 
   private metabolicCollapse(): void {
@@ -496,6 +576,8 @@ export class Simulation {
       this.pushMessage('Fase Linhagem: use 1, 2 e 3 para especializar novas células.', 3800);
     } else if (phase === 'Colônia') {
       this.pushMessage('Fase Colônia: construtoras podem sustentar um biofilme defensivo.', 4200);
+    } else if (phase === 'Rede') {
+      this.pushMessage('Fase Rede: múltiplas colônias passam a coordenar sinais, memória e competição.', 4600);
     }
   }
 
@@ -595,6 +677,232 @@ export class Simulation {
       radius: 32,
       attackCooldown: 1.4,
     });
+  }
+
+  private spawnRivalNear(x: number, y: number, distanceFromCenter: number): void {
+    const angle = this.randomRange(0, Math.PI * 2);
+    const heading = angle + this.randomRange(-0.15, 0.15);
+    this.rivals.push({
+      id: this.nextId++,
+      x: clamp(x + Math.cos(angle) * distanceFromCenter, 80, WORLD.width - 80),
+      y: clamp(y + Math.sin(angle) * distanceFromCenter, 80, WORLD.height - 80),
+      vx: Math.cos(heading) * 42,
+      vy: Math.sin(heading) * 42,
+      radius: 18,
+      health: 42,
+      intent: 'explore',
+      cooldown: 0,
+    });
+  }
+
+  private removeRival(rival: RivalCellState): void {
+    const index = this.rivals.findIndex((candidate) => candidate.id === rival.id);
+    if (index < 0) return;
+    this.rivals.splice(index, 1);
+  }
+
+  private spawnColony(x: number, y: number, size: number, kind: 'host' | 'guest' | 'neutral'): void {
+    this.colonies.push({
+      id: this.nextId++,
+      x: clamp(x, WORLD.padding + 80, WORLD.width - WORLD.padding - 80),
+      y: clamp(y, WORLD.padding + 80, WORLD.height - WORLD.padding - 80),
+      size,
+      kind,
+      energy: 120,
+      radius: 48 + size * 3.2,
+    });
+  }
+
+  private updateRivals(dt: number): void {
+    if (this.phase === 'Célula') {
+      this.rivals.splice(0);
+      return;
+    }
+
+    this.rivals.forEach((rival) => {
+      rival.cooldown = Math.max(0, rival.cooldown - dt);
+      const threats = this.cells.filter((cell) => distance(cell, rival) < 320);
+      const target = selectRivalTarget(rival, threats, this.nutrients, {
+        width: WORLD.width,
+        height: WORLD.height,
+        padding: WORLD.padding,
+      });
+      const dx = target.x - rival.x;
+      const dy = target.y - rival.y;
+      const distanceToTarget = Math.max(length(dx, dy), 0.001);
+      const fear = threats.length > 0 ? 1.4 : 0.2;
+      const desiredVx = (dx / distanceToTarget) * (72 + fear * 26);
+      const desiredVy = (dy / distanceToTarget) * (72 + fear * 26);
+      rival.vx += (desiredVx - rival.vx) * (1 - Math.pow(0.11, dt));
+      rival.vy += (desiredVy - rival.vy) * (1 - Math.pow(0.11, dt));
+
+      const speed = Math.min(length(rival.vx, rival.vy), 86);
+      rival.vx = (rival.vx / Math.max(1, length(rival.vx, rival.vy))) * speed;
+      rival.vy = (rival.vy / Math.max(1, length(rival.vx, rival.vy))) * speed;
+      rival.x = clamp(rival.x + rival.vx * dt, WORLD.padding, WORLD.width - WORLD.padding);
+      rival.y = clamp(rival.y + rival.vy * dt, WORLD.padding, WORLD.height - WORLD.padding);
+
+      if (rival.x < 28 || rival.x > WORLD.width - 28) rival.vx *= -1;
+      if (rival.y < 28 || rival.y > WORLD.height - 28) rival.vy *= -1;
+
+      if (threats.length > 0) {
+        rival.intent = 'disperse';
+      } else if (distanceToTarget < 90) {
+        rival.intent = 'defend';
+      } else {
+        rival.intent = 'explore';
+      }
+    });
+  }
+
+  private resolveRivalContacts(): void {
+    this.rivals.forEach((rival) => {
+      const contact = this.cells.find((cell) => distance(cell, rival) < cell.radius + rival.radius - 2);
+      if (!contact || rival.cooldown > 0) return;
+      contact.health -= 8 * ADAPTATION_CONFIG[contact.adaptation].damageTaken;
+      rival.health -= 6;
+      rival.cooldown = 0.85;
+      if (contact.health <= 0) {
+        this.removeCell(contact, 'Uma célula da linhagem foi perdida em competição com uma rival.');
+      }
+      if (rival.health <= 0) {
+        this.removeRival(rival);
+      }
+    });
+  }
+
+  private updateColonies(dt: number): void {
+    this.colonies.forEach((colony) => {
+      colony.energy = Math.max(0, colony.energy - dt * 0.12);
+      colony.radius = 48 + colony.size * 3.2;
+      const otherColonies = this.colonies.filter((candidate) => candidate.id !== colony.id);
+      otherColonies.forEach((other) => {
+        const interaction = resolveColonyInteraction(colony, other);
+        if (interaction.relation === 'ignore') return;
+        colony.x += interaction.bias.x * dt * 24;
+        colony.y += interaction.bias.y * dt * 24;
+      });
+      colony.x = clamp(colony.x, WORLD.padding + 80, WORLD.width - WORLD.padding - 80);
+      colony.y = clamp(colony.y, WORLD.padding + 80, WORLD.height - WORLD.padding - 80);
+    });
+  }
+
+  private updateLocalSignals(dt: number): void {
+    this.localSignals.forEach((signal) => {
+      signal.strength *= 0.985;
+    });
+    this.localSignals = this.localSignals.filter((signal) => signal.strength > 0.12);
+
+    this.memoryTraces.forEach((trace) => {
+      trace.ttl -= dt;
+      trace.strength *= 0.992;
+    });
+    this.memoryTraces = this.memoryTraces.filter((trace) => trace.ttl > 0.12 && trace.strength > 0.12);
+
+    if (this.phase !== 'Colônia' && this.phase !== 'Rede') return;
+    if (Math.random() < 0.007) {
+      const leader = this.leader;
+      if (leader) {
+        const kind = Math.random() < 0.5 ? 'explore' : 'gather';
+        this.localSignals.push({
+          x: leader.x + this.randomRange(-180, 180),
+          y: leader.y + this.randomRange(-180, 180),
+          kind,
+          radius: 220,
+          strength: 1.4,
+          ttl: 5,
+        });
+        this.events.push({ type: 'policy', x: leader.x, y: leader.y, kind });
+      }
+    }
+
+    if (Math.random() < 0.004 && this.nutrients.length > 0) {
+      const nutrient = this.nutrients[Math.floor(Math.random() * this.nutrients.length)];
+      this.memoryTraces.push({
+        id: this.nextId++,
+        x: nutrient.x,
+        y: nutrient.y,
+        kind: 'resource',
+        radius: 180,
+        strength: 1.2,
+        ttl: 8,
+      });
+    }
+
+    if (this.predators.length > 0 && Math.random() < 0.003) {
+      const predator = this.predators[Math.floor(Math.random() * this.predators.length)];
+      this.memoryTraces.push({
+        id: this.nextId++,
+        x: predator.x,
+        y: predator.y,
+        kind: 'danger',
+        radius: 170,
+        strength: 1.05,
+        ttl: 6,
+      });
+    }
+  }
+
+  private updateChemicalTrails(dt: number): void {
+    this.chemicalTrails.forEach((trail) => {
+      trail.ttl -= dt * 1.45;
+      trail.intensity *= 0.985;
+    });
+    this.chemicalTrails = this.chemicalTrails.filter((trail) => trail.ttl > 0 && trail.intensity > 0.08);
+  }
+
+  private emitChemicalTrails(): void {
+    this.cells.forEach((cell) => {
+      const isLeader = cell.isLeader;
+      const baseIntensity = isLeader ? 2.4 : cell.role === 'explorer' ? 1.05 : cell.role === 'builder' ? 0.72 : 0.56;
+      const puffCount = isLeader ? 4 : 2;
+      const ttl = isLeader ? 2.1 : 1.2;
+      const radius = isLeader ? 150 : 100;
+      for (let i = 0; i < puffCount; i += 1) {
+        this.chemicalTrails.push({
+          x: cell.x + this.randomRange(-7, 7),
+          y: cell.y + this.randomRange(-7, 7),
+          intensity: baseIntensity + this.randomRange(0.04, 0.16),
+          ttl,
+          radius,
+        });
+      }
+    });
+  }
+
+  private sampleChemicalGradient(predator: PredatorState): Vec2 {
+    const heading = length(predator.vx, predator.vy) > 0.001 ? { x: predator.vx / length(predator.vx, predator.vy), y: predator.vy / length(predator.vx, predator.vy) } : { x: 1, y: 0 };
+    const side = { x: -heading.y, y: heading.x };
+
+    let bestTrail: ChemicalTrail | undefined;
+    let bestScore = -1;
+    this.chemicalTrails.forEach((trail) => {
+      const dist = distance(predator, trail);
+      if (dist > 260) return;
+      const score = trail.intensity * (1 - dist / 260) * (0.5 + trail.ttl / 2.1);
+      if (score > bestScore) {
+        bestScore = score;
+        bestTrail = trail;
+      }
+    });
+
+    if (bestTrail) {
+      const dx = bestTrail.x - predator.x;
+      const dy = bestTrail.y - predator.y;
+      const len = Math.max(length(dx, dy), 0.001);
+      const follow = { x: dx / len, y: dy / len };
+      const drift = Math.sin(this.currentTime * 1.2 + predator.id * 0.7) * 0.16;
+      return {
+        x: follow.x + side.x * drift + heading.x * 0.08,
+        y: follow.y + side.y * drift + heading.y * 0.08,
+      };
+    }
+
+    const wander = Math.sin(this.currentTime * 1.35 + predator.id) * 0.18;
+    return {
+      x: heading.x + side.x * wander,
+      y: heading.y + side.y * wander,
+    };
   }
 
   private closestNutrient(origin: Vec2, maxDistance: number): NutrientState | undefined {

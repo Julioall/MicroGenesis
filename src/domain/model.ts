@@ -1,6 +1,6 @@
 export type CellRole = 'generalist' | 'explorer' | 'builder';
 export type Adaptation = 'motile' | 'efficient' | 'resistant';
-export type GamePhase = 'Célula' | 'Linhagem' | 'Colônia';
+export type GamePhase = 'Célula' | 'Linhagem' | 'Colônia' | 'Rede';
 
 export type Vec2 = { x: number; y: number };
 
@@ -36,6 +36,38 @@ export type PredatorState = {
   attackCooldown: number;
 };
 
+export type RivalCellState = {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  health: number;
+  intent: 'explore' | 'defend' | 'disperse';
+  cooldown: number;
+};
+
+export type MemoryTraceState = {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'resource' | 'danger' | 'support';
+  radius: number;
+  strength: number;
+  ttl: number;
+};
+
+export type ColonyState = {
+  id: number;
+  x: number;
+  y: number;
+  size: number;
+  kind: 'host' | 'guest' | 'neutral';
+  energy: number;
+  radius: number;
+};
+
 export type ObjectiveSnapshot = {
   title: string;
   progress: string;
@@ -68,6 +100,7 @@ export type SimulationEvent =
   | { type: 'predator-attack'; x: number; y: number }
   | { type: 'cell-death'; x: number; y: number; role: CellRole }
   | { type: 'phase'; phase: GamePhase }
+  | { type: 'policy'; x: number; y: number; kind: 'explore' | 'defend' | 'gather' }
   | { type: 'victory' }
   | { type: 'game-over'; reason: string };
 

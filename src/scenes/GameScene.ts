@@ -8,7 +8,6 @@ type CellView = {
   container: Phaser.GameObjects.Container;
   aura: Phaser.GameObjects.Arc;
   selection: Phaser.GameObjects.Arc;
-  sprite: Phaser.GameObjects.Image;
   membrane: Phaser.GameObjects.Ellipse;
   cytoplasm: Phaser.GameObjects.Ellipse;
   core: Phaser.GameObjects.Arc;
@@ -20,17 +19,29 @@ type NutrientView = {
   field: Phaser.GameObjects.Arc;
   glow: Phaser.GameObjects.Arc;
   core: Phaser.GameObjects.Arc;
-  spark: Phaser.GameObjects.Star;
-  sprite: Phaser.GameObjects.Image;
+  spark: Phaser.GameObjects.Arc;
 };
 
 type PredatorView = {
   aura: Phaser.GameObjects.Arc;
-  body: Phaser.GameObjects.Star;
-  inner: Phaser.GameObjects.Star;
+  body: Phaser.GameObjects.Arc;
+  inner: Phaser.GameObjects.Arc;
   core: Phaser.GameObjects.Arc;
   eye: Phaser.GameObjects.Arc;
-  sprite: Phaser.GameObjects.Image;
+};
+
+type RivalView = {
+  aura: Phaser.GameObjects.Arc;
+  body: Phaser.GameObjects.Arc;
+  core: Phaser.GameObjects.Arc;
+  marker: Phaser.GameObjects.Arc;
+};
+
+type ColonyView = {
+  aura: Phaser.GameObjects.Arc;
+  body: Phaser.GameObjects.Ellipse;
+  core: Phaser.GameObjects.Arc;
+  label: Phaser.GameObjects.Text;
 };
 
 type AmbientMote = {
@@ -52,11 +63,6 @@ const ADAPTATION_STROKES: Record<Adaptation, number> = {
   resistant: 0xffca78,
 };
 
-const ROLE_TEXTURES: Record<CellRole, string> = {
-  generalist: 'cell-generalist',
-  explorer: 'cell-explorer',
-  builder: 'cell-builder',
-};
 
 export class GameScene extends Phaser.Scene {
   private simulation = new Simulation();
@@ -66,24 +72,22 @@ export class GameScene extends Phaser.Scene {
   private cellViews = new Map<number, CellView>();
   private nutrientViews = new Map<number, NutrientView>();
   private predatorViews = new Map<number, PredatorView>();
+  private rivalViews = new Map<number, RivalView>();
+  private colonyViews = new Map<number, ColonyView>();
   private matrixViews = new Map<number, Phaser.GameObjects.Arc>();
   private ambientMotes: AmbientMote[] = [];
   private environment!: Phaser.GameObjects.Graphics;
   private guidance!: Phaser.GameObjects.Graphics;
   private dangerField!: Phaser.GameObjects.Graphics;
+  private policyField!: Phaser.GameObjects.Graphics;
+  private memoryField!: Phaser.GameObjects.Graphics;
+  private colonyNetwork!: Phaser.GameObjects.Graphics;
   private trailTimer = 0;
 
   constructor() {
     super('game');
   }
 
-  preload(): void {
-    this.load.image('cell-generalist', '/assets/sprites/cell-generalist.png');
-    this.load.image('cell-explorer', '/assets/sprites/cell-explorer.png');
-    this.load.image('cell-builder', '/assets/sprites/cell-builder.png');
-    this.load.image('nutrient-cluster', '/assets/sprites/nutrient-cluster.png');
-    this.load.image('predator-protozoan', '/assets/sprites/predator-protozoan.png');
-  }
 
   create(): void {
     this.cameras.main.setBackgroundColor('#08242a');
@@ -93,6 +97,9 @@ export class GameScene extends Phaser.Scene {
 
     this.environment = this.add.graphics().setDepth(-20);
     this.dangerField = this.add.graphics().setDepth(-2);
+    this.policyField = this.add.graphics().setDepth(2);
+    this.memoryField = this.add.graphics().setDepth(1.5);
+    this.colonyNetwork = this.add.graphics().setDepth(1.2);
     this.guidance = this.add.graphics().setDepth(4);
     this.drawEnvironment();
     this.createAmbientMotes();
@@ -134,6 +141,9 @@ export class GameScene extends Phaser.Scene {
     this.syncViews(time / 1000);
     this.renderGuidance(time / 1000);
     this.renderDangerField(time / 1000);
+    this.renderPolicyField(time / 1000);
+    this.renderMemoryField(time / 1000);
+    this.renderColonyNetwork(time / 1000);
     this.hud.update(this.simulation.snapshot());
     this.processEvents();
   }
@@ -163,6 +173,8 @@ export class GameScene extends Phaser.Scene {
     this.syncCellViews(time);
     this.syncNutrientViews(time);
     this.syncPredatorViews(time);
+    this.syncRivalViews(time);
+    this.syncColonyViews(time);
     this.syncMatrixViews(time);
   }
 
@@ -177,21 +189,19 @@ export class GameScene extends Phaser.Scene {
 
     this.simulation.cells.forEach((cell, index) => {
       const view = this.cellViews.get(cell.id) ?? this.createCellView(cell);
-      const speed = Math.hypot(cell.vx, cell.vy);
-      const pulse = 1 + Math.sin(time * 4.4 + index * 0.8) * 0.035;
-      const stretch = 1 + Math.min(speed / 700, 0.18);
+      const pulse = 1 + Math.sin(time * 2.4 + index * 0.7) * 0.03;
+      const drift = Math.sin(time * 0.8 + cell.id * 0.18) * 0.035;
 
       view.container.setPosition(cell.x, cell.y);
-      view.container.setRotation(speed > 2 ? Math.atan2(cell.vy, cell.vx) : view.container.rotation);
-      view.container.setScale(pulse * stretch, pulse / stretch);
-      view.aura.setScale(1 + Math.sin(time * 2.2 + index) * 0.08);
-      view.aura.setAlpha(cell.isLeader ? 0.42 : 0.2);
-      view.selection.setVisible(cell.isLeader).setRotation(-view.container.rotation + time * 0.22);
-      view.sprite.setAlpha(cell.invulnerableUntil > time ? 0.52 : 1);
-      view.membrane.setFillStyle(ROLE_COLORS[cell.role], cell.invulnerableUntil > time ? 0.22 : 0.38);
-      view.membrane.setStrokeStyle(cell.isLeader ? 3 : 2, cell.isLeader ? 0xfff0a5 : ADAPTATION_STROKES[cell.adaptation], cell.isLeader ? 0.88 : 0.68);
-      view.cytoplasm.setFillStyle(0xbaffed, cell.invulnerableUntil > time ? 0.12 : 0.2);
-      view.core.setFillStyle(cell.isLeader ? 0xffffff : 0x07111f, cell.isLeader ? 0.86 : 0.5);
+      view.container.setRotation(drift);
+      view.container.setScale(pulse, pulse);
+      view.aura.setScale(0.9 + Math.sin(time * 1.6 + index) * 0.04);
+      view.aura.setAlpha(cell.isLeader ? 0.18 : 0.09);
+      view.selection.setVisible(cell.isLeader).setRotation(time * 0.18);
+      view.membrane.setFillStyle(ROLE_COLORS[cell.role], cell.invulnerableUntil > time ? 0.2 : 0.32);
+      view.membrane.setStrokeStyle(cell.isLeader ? 2.2 : 1.4, cell.isLeader ? 0xdffff3 : ADAPTATION_STROKES[cell.adaptation], cell.isLeader ? 0.55 : 0.42);
+      view.cytoplasm.setFillStyle(0x0c1e24, cell.invulnerableUntil > time ? 0.16 : 0.24);
+      view.core.setFillStyle(cell.isLeader ? 0x9fffe3 : 0x5aa989, cell.isLeader ? 0.9 : 0.7);
       view.organelles.forEach((organelle, organelleIndex) => {
         const orbit = time * (0.42 + organelleIndex * 0.11) + organelleIndex * 2.1 + cell.id;
         organelle.setPosition(Math.cos(orbit) * cell.radius * 0.48, Math.sin(orbit) * cell.radius * 0.3);
@@ -205,30 +215,26 @@ export class GameScene extends Phaser.Scene {
     const roleShape = cell.role === 'explorer' ? { width: 2.72, height: 1.55 } : cell.role === 'builder' ? { width: 2.48, height: 2.02 } : { width: 2.55, height: 1.82 };
     const width = cell.radius * roleShape.width;
     const height = cell.radius * roleShape.height;
-    const aura = this.add.circle(0, 0, cell.radius * 2.05, ROLE_COLORS[cell.role], 0.3)
-      .setBlendMode(Phaser.BlendModes.ADD);
-    const selection = this.add.circle(0, 0, cell.radius * 1.82, 0x000000, 0)
-      .setStrokeStyle(1.5, 0xfff0a5, 0.72);
-    const sprite = this.add.image(0, 0, ROLE_TEXTURES[cell.role])
-      .setDisplaySize(cell.radius * 2.45, cell.radius * 3.75)
-      .setRotation(Math.PI / 2);
-    const membrane = this.add.ellipse(0, 0, width, height, ROLE_COLORS[cell.role], 0.96)
-      .setStrokeStyle(cell.isLeader ? 3 : 1.5, 0xffffff, 0.5);
-    const cytoplasm = this.add.ellipse(0, 0, width * 0.78, height * 0.7, 0xbaffed, 0.44)
-      .setStrokeStyle(1, 0xffffff, 0.15);
-    const core = this.add.circle(-cell.radius * 0.22, 0, Math.max(3.5, cell.radius * 0.31), 0x07111f, 0.62)
-      .setStrokeStyle(1, 0xffffff, 0.22);
-    const organelleColor = cell.adaptation === 'resistant' ? 0xffd37a : cell.adaptation === 'motile' ? 0x74cfff : 0xc3ff68;
+    const aura = this.add.circle(0, 0, cell.radius * 1.28, ROLE_COLORS[cell.role], 0.08)
+      .setStrokeStyle(0.8, 0x7ff5d7, 0.16);
+    const selection = this.add.circle(0, 0, cell.radius * 1.16, 0x000000, 0)
+      .setStrokeStyle(0.9, 0xdffff3, 0.22);
+    const membrane = this.add.ellipse(0, 0, width, height, ROLE_COLORS[cell.role], 0.56)
+      .setStrokeStyle(cell.isLeader ? 2.2 : 1.4, 0xdffff3, 0.36);
+    const cytoplasm = this.add.ellipse(0, 0, width * 0.72, height * 0.62, 0x0e2430, 0.36)
+      .setStrokeStyle(1, 0x74f7d1, 0.12);
+    const core = this.add.circle(0, 0, Math.max(2.6, cell.radius * 0.16), 0x5aa989, 0.9)
+      .setStrokeStyle(0.8, 0xdffff3, 0.2);
+    const organelleColor = cell.adaptation === 'resistant' ? 0xffca78 : cell.adaptation === 'motile' ? 0x74cfff : 0x9bd77a;
     const organelles = [
-      this.add.circle(0, 0, Math.max(1.8, cell.radius * 0.12), organelleColor, 0.85),
-      this.add.circle(0, 0, Math.max(1.4, cell.radius * 0.09), organelleColor, 0.68),
-      this.add.circle(0, 0, Math.max(1.2, cell.radius * 0.075), 0xffffff, 0.54),
+      this.add.circle(0, 0, Math.max(1.1, cell.radius * 0.08), organelleColor, 0.82),
+      this.add.circle(0, 0, Math.max(0.9, cell.radius * 0.06), organelleColor, 0.62),
+      this.add.circle(0, 0, Math.max(0.7, cell.radius * 0.04), 0xdffff3, 0.46),
     ];
-    core.setVisible(false);
     organelles.forEach((organelle) => organelle.setVisible(false));
-    const health = this.add.circle(-width * 0.36, -height * 0.62, 2.5, 0xfff0a5, 0.9).setOrigin(0, 0.5);
-    const container = this.add.container(cell.x, cell.y, [aura, selection, membrane, cytoplasm, sprite, ...organelles, core, health]).setDepth(3);
-    const view = { container, aura, selection, sprite, membrane, cytoplasm, core, organelles, health };
+    const health = this.add.circle(-width * 0.36, -height * 0.62, 2.2, 0xf4f4b7, 0.9).setOrigin(0, 0.5);
+    const container = this.add.container(cell.x, cell.y, [aura, selection, membrane, cytoplasm, ...organelles, core, health]).setDepth(3);
+    const view = { container, aura, selection, membrane, cytoplasm, core, organelles, health };
     this.cellViews.set(cell.id, view);
     return view;
   }
@@ -241,7 +247,6 @@ export class GameScene extends Phaser.Scene {
         view.glow.destroy();
         view.core.destroy();
         view.spark.destroy();
-        view.sprite.destroy();
         this.nutrientViews.delete(id);
       }
     });
@@ -253,9 +258,6 @@ export class GameScene extends Phaser.Scene {
       view.glow.setPosition(nutrient.x, nutrient.y).setScale(pulse);
       view.core.setPosition(nutrient.x, nutrient.y).setScale(1 + (pulse - 1) * 0.4);
       view.spark.setPosition(nutrient.x, nutrient.y).setRotation(time * 0.35 + index).setScale(0.86 + pulse * 0.12);
-      view.sprite
-        .setPosition(nutrient.x, nutrient.y)
-        .setDisplaySize(nutrient.radius * 3.6 * pulse, nutrient.radius * 2.62 * pulse);
     });
   }
 
@@ -269,14 +271,11 @@ export class GameScene extends Phaser.Scene {
     const core = this.add.circle(nutrient.x, nutrient.y, nutrient.radius * 1.26, 0xc3ff68, 0.98)
       .setStrokeStyle(1.2, 0xe8ffc9, 0.72)
       .setDepth(1);
-    const spark = this.add.star(nutrient.x, nutrient.y, 5, nutrient.radius * 0.42, nutrient.radius * 0.82, 0xffffff, 0.88)
+    const spark = this.add.circle(nutrient.x, nutrient.y, nutrient.radius * 0.72, 0xffffff, 0.88)
       .setDepth(1.1);
-    const sprite = this.add.image(nutrient.x, nutrient.y, 'nutrient-cluster')
-      .setDisplaySize(nutrient.radius * 3.6, nutrient.radius * 2.62)
-      .setDepth(1.2);
     core.setVisible(false);
     spark.setVisible(false);
-    const view = { field, glow, core, spark, sprite };
+    const view = { field, glow, core, spark };
     this.nutrientViews.set(nutrient.id, view);
     return view;
   }
@@ -290,52 +289,138 @@ export class GameScene extends Phaser.Scene {
         view.inner.destroy();
         view.core.destroy();
         view.eye.destroy();
-        view.sprite.destroy();
         this.predatorViews.delete(id);
       }
     });
 
     this.simulation.predators.forEach((predator, index) => {
       const view = this.predatorViews.get(predator.id) ?? this.createPredatorView(predator);
-      view.aura.setPosition(predator.x, predator.y).setScale(1 + Math.sin(time * 2 + index) * 0.08);
-      view.body.setPosition(predator.x, predator.y);
-      view.inner.setPosition(predator.x, predator.y);
-      view.core.setPosition(predator.x, predator.y);
-      view.eye.setPosition(predator.x + Math.cos(Math.atan2(predator.vy, predator.vx)) * predator.radius * 0.34, predator.y + Math.sin(Math.atan2(predator.vy, predator.vx)) * predator.radius * 0.34);
-      view.sprite.setPosition(predator.x, predator.y).setRotation(Math.atan2(predator.vy, predator.vx) - Math.PI / 4);
-      view.body.setRotation(time * 0.38 + index);
-      view.inner.setRotation(-time * 0.52 - index);
-      const pulse = 1 + Math.sin(time * 3.1 + index) * 0.07;
+      view.aura.setPosition(predator.x, predator.y).setScale(1 + Math.sin(time * 1.8 + index) * 0.05);
+      view.body.setPosition(predator.x, predator.y).setRadius(predator.radius * 0.74).setFillStyle(0x1c2735, 0.9);
+      view.inner.setPosition(predator.x, predator.y).setRadius(predator.radius * 0.38).setFillStyle(0x4e7a5f, 0.7);
+      view.core.setPosition(predator.x, predator.y).setRadius(Math.max(2.4, predator.radius * 0.13)).setFillStyle(0x0c111a, 0.92);
+      view.eye.setPosition(predator.x + Math.cos(Math.atan2(predator.vy, predator.vx)) * predator.radius * 0.28, predator.y + Math.sin(Math.atan2(predator.vy, predator.vx)) * predator.radius * 0.28);
+      const pulse = 1 + Math.sin(time * 2.2 + index) * 0.05;
       view.body.setScale(pulse);
+      view.inner.setScale(pulse * 0.92);
+    });
+  }
+
+  private syncRivalViews(time: number): void {
+    const activeIds = new Set(this.simulation.rivals.map((rival) => rival.id));
+    this.rivalViews.forEach((view, id) => {
+      if (!activeIds.has(id)) {
+        view.aura.destroy();
+        view.body.destroy();
+        view.core.destroy();
+        view.marker.destroy();
+        this.rivalViews.delete(id);
+      }
+    });
+
+    this.simulation.rivals.forEach((rival, index) => {
+      const view = this.rivalViews.get(rival.id) ?? this.createRivalView(rival);
+      const pulse = 1 + Math.sin(time * 3.5 + index) * 0.08;
+      const hue = rival.intent === 'disperse' ? 0xff7b9d : rival.intent === 'defend' ? 0x4bc3ff : 0x9cdcff;
+      view.aura.setPosition(rival.x, rival.y).setScale(pulse);
+      view.body.setPosition(rival.x, rival.y).setRadius(rival.radius * 1.2 + Math.sin(time * 2.2 + index) * 1.4);
+      view.body.setFillStyle(hue, 0.76);
+      view.core.setPosition(rival.x, rival.y).setRadius(Math.max(4, rival.radius * 0.38));
+      view.marker.setPosition(rival.x, rival.y).setScale(0.9 + pulse * 0.12);
+      view.marker.setStrokeStyle(1.4, hue, 0.7);
     });
   }
 
   private createPredatorView(predator: PredatorState): PredatorView {
-    const aura = this.add.circle(predator.x, predator.y, predator.radius * 2.45, 0xff405d, 0.19)
-      .setStrokeStyle(1, 0xff6678, 0.16)
+    const aura = this.add.circle(predator.x, predator.y, predator.radius * 1.95, 0x3d4f5d, 0.16)
+      .setStrokeStyle(1, 0x6b8d8b, 0.12)
       .setBlendMode(Phaser.BlendModes.ADD)
       .setDepth(1.7);
-    const body = this.add.star(predator.x, predator.y, 11, predator.radius * 0.64, predator.radius, 0xff3f68, 0.98)
-      .setStrokeStyle(2.2, 0xff91a0, 0.7)
+    const body = this.add.circle(predator.x, predator.y, predator.radius * 0.74, 0x1c2735, 0.9)
+      .setStrokeStyle(1.4, 0x6c7f8f, 0.5)
       .setDepth(2);
-    const inner = this.add.star(predator.x, predator.y, 7, predator.radius * 0.28, predator.radius * 0.56, 0x67132f, 0.76)
-      .setStrokeStyle(1, 0xff7288, 0.32)
+    const inner = this.add.circle(predator.x, predator.y, predator.radius * 0.38, 0x4e7a5f, 0.7)
+      .setStrokeStyle(0.8, 0x8bc9ab, 0.28)
       .setDepth(2.05);
-    const core = this.add.circle(predator.x, predator.y, predator.radius * 0.24, 0x270916, 0.98)
-      .setStrokeStyle(1.2, 0xff99a7, 0.32)
+    const core = this.add.circle(predator.x, predator.y, Math.max(2.4, predator.radius * 0.13), 0x0c111a, 0.92)
+      .setStrokeStyle(0.8, 0x9edac4, 0.24)
       .setDepth(2.1);
-    const eye = this.add.circle(predator.x, predator.y, Math.max(2.5, predator.radius * 0.11), 0xffd7b0, 0.92)
+    const eye = this.add.circle(predator.x, predator.y, Math.max(2.2, predator.radius * 0.09), 0xf0f4c3, 0.88)
       .setBlendMode(Phaser.BlendModes.ADD)
-      .setDepth(2.2);
-    const sprite = this.add.image(predator.x, predator.y, 'predator-protozoan')
-      .setDisplaySize(predator.radius * 3.45, predator.radius * 3.2)
       .setDepth(2.2);
     body.setVisible(false);
     inner.setVisible(false);
     core.setVisible(false);
     eye.setVisible(false);
-    const view = { aura, body, inner, core, eye, sprite };
+    const view = { aura, body, inner, core, eye };
     this.predatorViews.set(predator.id, view);
+    return view;
+  }
+
+  private createRivalView(rival: { id: number; x: number; y: number; radius: number }): RivalView {
+    const aura = this.add.circle(rival.x, rival.y, rival.radius * 2.2, 0x5be0ff, 0.16)
+      .setStrokeStyle(1.2, 0x8fe9ff, 0.22)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(1.7);
+    const body = this.add.circle(rival.x, rival.y, rival.radius * 1.2, 0x4bc3ff, 0.7)
+      .setStrokeStyle(2, 0xdcf7ff, 0.9)
+      .setDepth(2);
+    const core = this.add.circle(rival.x, rival.y, Math.max(4, rival.radius * 0.38), 0x0c2440, 0.95)
+      .setStrokeStyle(1.2, 0xaef7ff, 0.45)
+      .setDepth(2.1);
+    const marker = this.add.circle(rival.x, rival.y, rival.radius * 1.35, 0x000000, 0)
+      .setStrokeStyle(1.2, 0x9cdcff, 0.76)
+      .setDepth(2.05);
+    const view = { aura, body, core, marker };
+    this.rivalViews.set(rival.id, view);
+    return view;
+  }
+
+  private syncColonyViews(time: number): void {
+    const activeIds = new Set(this.simulation.colonies.map((colony) => colony.id));
+    this.colonyViews.forEach((view, id) => {
+      if (!activeIds.has(id)) {
+        view.aura.destroy();
+        view.body.destroy();
+        view.core.destroy();
+        view.label.destroy();
+        this.colonyViews.delete(id);
+      }
+    });
+
+    this.simulation.colonies.forEach((colony, index) => {
+      const view = this.colonyViews.get(colony.id) ?? this.createColonyView(colony);
+      const pulse = 1 + Math.sin(time * 1.4 + index) * 0.08;
+      const color = colony.kind === 'host' ? 0x4bc3ff : colony.kind === 'guest' ? 0xff7b9d : 0x8dff77;
+      view.aura.setPosition(colony.x, colony.y).setScale(pulse);
+      view.body.setPosition(colony.x, colony.y).setScale(colony.radius * 0.9 / 40).setFillStyle(color, 0.18).setStrokeStyle(2, color, 0.55);
+      view.core.setPosition(colony.x, colony.y).setRadius(Math.max(6, colony.radius * 0.28)).setFillStyle(color, 0.9);
+      view.label.setPosition(colony.x, colony.y - colony.radius * 1.12).setText(colony.kind === 'host' ? 'Hospedeira' : colony.kind === 'guest' ? 'Visitante' : 'Neutra');
+      view.label.setAlpha(0.85);
+    });
+  }
+
+  private createColonyView(colony: { id: number; x: number; y: number; radius: number; kind: string }): ColonyView {
+    const color = colony.kind === 'host' ? 0x4bc3ff : colony.kind === 'guest' ? 0xff7b9d : 0x8dff77;
+    const aura = this.add.circle(colony.x, colony.y, colony.radius * 1.45, color, 0.1)
+      .setStrokeStyle(1.4, color, 0.22)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(1.4);
+    const body = this.add.ellipse(colony.x, colony.y, colony.radius * 1.4, colony.radius * 0.8, color, 0.16)
+      .setStrokeStyle(2.2, color, 0.55)
+      .setDepth(1.6);
+    const core = this.add.circle(colony.x, colony.y, Math.max(7, colony.radius * 0.28), color, 0.9)
+      .setStrokeStyle(1.2, 0xffffff, 0.46)
+      .setDepth(1.7);
+    const label = this.add.text(colony.x, colony.y - colony.radius * 1.12, colony.kind === 'host' ? 'Hospedeira' : colony.kind === 'guest' ? 'Visitante' : 'Neutra', {
+      fontFamily: 'Bahnschrift, Arial Narrow, sans-serif',
+      fontSize: '11px',
+      color: '#dffff3',
+      stroke: '#07110b',
+      strokeThickness: 3,
+    }).setOrigin(0.5).setDepth(2.2);
+    const view = { aura, body, core, label };
+    this.colonyViews.set(colony.id, view);
     return view;
   }
 
@@ -413,8 +498,53 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  private renderPolicyField(time: number): void {
+    this.policyField.clear();
+    if (this.simulation.phase !== 'Colônia' && this.simulation.phase !== 'Rede') return;
+
+    this.simulation['localSignals'].forEach((signal: { x: number; y: number; kind: string; radius: number; strength: number }, index: number) => {
+      const alpha = 0.08 + signal.strength * 0.12;
+      const color = signal.kind === 'defend' ? 0xff7b9d : signal.kind === 'gather' ? 0x8dff77 : 0x4bc3ff;
+      this.policyField.lineStyle(1.2, color, alpha + Math.sin(time * 1.8 + index) * 0.03);
+      this.policyField.strokeCircle(signal.x, signal.y, signal.radius * (0.7 + signal.strength * 0.16));
+      this.policyField.fillStyle(color, alpha * 0.16);
+      this.policyField.fillCircle(signal.x, signal.y, signal.radius * 0.36);
+    });
+  }
+
+  private renderMemoryField(time: number): void {
+    this.memoryField.clear();
+    if (this.simulation.phase !== 'Colônia' && this.simulation.phase !== 'Rede') return;
+
+    this.simulation['memoryTraces'].forEach((trace: { x: number; y: number; kind: string; radius: number; strength: number; ttl: number }, index: number) => {
+      const alpha = 0.05 + trace.strength * 0.08;
+      const color = trace.kind === 'danger' ? 0xff7b9d : trace.kind === 'support' ? 0xffb966 : 0x7dffe2;
+      this.memoryField.lineStyle(1, color, alpha + Math.sin(time * 1.3 + index) * 0.02);
+      this.memoryField.strokeCircle(trace.x, trace.y, trace.radius * (0.65 + trace.ttl * 0.01));
+      this.memoryField.fillStyle(color, alpha * 0.1);
+      this.memoryField.fillCircle(trace.x, trace.y, trace.radius * 0.24);
+    });
+  }
+
+  private renderColonyNetwork(time: number): void {
+    this.colonyNetwork.clear();
+    if (this.simulation.colonies.length < 2) return;
+
+    this.simulation.colonies.forEach((colony, index) => {
+      this.simulation.colonies.slice(index + 1).forEach((other) => {
+        const distanceBetween = Phaser.Math.Distance.Between(colony.x, colony.y, other.x, other.y);
+        const threshold = 260 + colony.size * 8 + other.size * 8;
+        if (distanceBetween > threshold) return;
+        const alpha = 0.06 + (1 - distanceBetween / threshold) * 0.16;
+        const color = colony.kind === 'host' || other.kind === 'host' ? 0x4bc3ff : 0xff7b9d;
+        this.colonyNetwork.lineStyle(1.1, color, alpha + Math.sin(time * 1.1 + index) * 0.02);
+        this.colonyNetwork.lineBetween(colony.x, colony.y, other.x, other.y);
+      });
+    });
+  }
+
   private updateCameraAndTrail(dt: number, time: number): void {
-    const phaseZoom = this.simulation.phase === 'Célula' ? 1.52 : this.simulation.phase === 'Linhagem' ? 1.36 : 1.2;
+    const phaseZoom = this.simulation.phase === 'Célula' ? 1.52 : this.simulation.phase === 'Linhagem' ? 1.36 : this.simulation.phase === 'Rede' ? 1.08 : 1.2;
     this.cameras.main.setZoom(Phaser.Math.Linear(this.cameras.main.zoom, phaseZoom, Math.min(1, dt * 0.8)));
 
     const leader = this.simulation.leader;
@@ -472,10 +602,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   private renderMoveTarget(x: number, y: number): void {
-    const marker = this.add.circle(x, y, 10, 0x000000, 0)
-      .setStrokeStyle(1.5, 0x74f7d1, 0.72)
+    const marker = this.add.circle(x, y, 9, 0x000000, 0)
+      .setStrokeStyle(1.2, 0x7fdcc6, 0.48)
       .setDepth(7);
-    const core = this.add.circle(x, y, 2.2, 0x74f7d1, 0.82).setDepth(7);
+    const core = this.add.circle(x, y, 1.8, 0x7fdcc6, 0.8).setDepth(7);
     this.tweens.add({
       targets: marker,
       radius: 26,
@@ -636,7 +766,6 @@ export class GameScene extends Phaser.Scene {
       view.glow.destroy();
       view.core.destroy();
       view.spark.destroy();
-      view.sprite.destroy();
     });
     this.predatorViews.forEach((view) => {
       view.aura.destroy();
@@ -644,12 +773,25 @@ export class GameScene extends Phaser.Scene {
       view.inner.destroy();
       view.core.destroy();
       view.eye.destroy();
-      view.sprite.destroy();
+    });
+    this.rivalViews.forEach((view) => {
+      view.aura.destroy();
+      view.body.destroy();
+      view.core.destroy();
+      view.marker.destroy();
+    });
+    this.colonyViews.forEach((view) => {
+      view.aura.destroy();
+      view.body.destroy();
+      view.core.destroy();
+      view.label.destroy();
     });
     this.matrixViews.forEach((view) => view.destroy());
     this.cellViews.clear();
     this.nutrientViews.clear();
     this.predatorViews.clear();
+    this.rivalViews.clear();
+    this.colonyViews.clear();
     this.matrixViews.clear();
     this.hud.hideEndState();
     this.simulation.reset();
@@ -672,35 +814,35 @@ export class GameScene extends Phaser.Scene {
   private drawEnvironment(): void {
     this.environment.clear();
     const random = new Phaser.Math.RandomDataGenerator(['microgenesis-world-v03']);
-    this.environment.fillStyle(0x0a3038, 1);
+    this.environment.fillStyle(0x071a1f, 1);
     this.environment.fillRect(0, 0, WORLD.width, WORLD.height);
 
-    for (let i = 0; i < 34; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       const x = random.between(0, WORLD.width);
       const y = random.between(0, WORLD.height);
-      const radius = random.between(70, 260);
-      const color = random.pick([0x0e4a4c, 0x163d4d, 0x174537, 0x352342, 0x0c5251]);
-      this.environment.fillStyle(color, random.realInRange(0.1, 0.21));
+      const radius = random.between(80, 220);
+      const color = random.pick([0x0f2f35, 0x142e4a, 0x153b2c, 0x2f2338]);
+      this.environment.fillStyle(color, random.realInRange(0.06, 0.13));
       this.environment.fillCircle(x, y, radius);
-      this.environment.lineStyle(random.realInRange(1, 3), 0x72d8c7, random.realInRange(0.05, 0.12));
+      this.environment.lineStyle(random.realInRange(0.8, 1.6), 0x5b9186, random.realInRange(0.03, 0.07));
       this.environment.strokeCircle(x, y, radius * random.realInRange(0.72, 0.94));
     }
 
-    for (let i = 0; i < 220; i += 1) {
+    for (let i = 0; i < 180; i += 1) {
       const x = random.between(0, WORLD.width);
       const y = random.between(0, WORLD.height);
-      const radius = random.realInRange(0.6, 3.2);
-      const color = random.pick([0x9bdacc, 0x658f9e, 0x92bc82, 0x8d789d]);
-      this.environment.fillStyle(color, random.realInRange(0.14, 0.38));
+      const radius = random.realInRange(0.5, 2.4);
+      const color = random.pick([0x6f8f8b, 0x7ca06f, 0x7f5d78, 0x5aa989]);
+      this.environment.fillStyle(color, random.realInRange(0.08, 0.2));
       this.environment.fillCircle(x, y, radius);
     }
 
-    for (let strand = 0; strand < 13; strand += 1) {
+    for (let strand = 0; strand < 9; strand += 1) {
       const y = random.between(70, WORLD.height - 70);
-      const amplitude = random.between(18, 54);
-      const frequency = random.realInRange(0.004, 0.011);
+      const amplitude = random.between(12, 32);
+      const frequency = random.realInRange(0.003, 0.008);
       const phase = random.realInRange(0, Math.PI * 2);
-      this.environment.lineStyle(random.realInRange(1, 3), random.pick([0x6df7d2, 0x89b8c7, 0xa376a3]), random.realInRange(0.08, 0.18));
+      this.environment.lineStyle(random.realInRange(0.8, 1.6), random.pick([0x4ca78f, 0x6e8f99, 0x7b5a7c]), random.realInRange(0.05, 0.1));
       this.environment.beginPath();
       this.environment.moveTo(0, y);
       for (let x = 0; x <= WORLD.width; x += 48) {
@@ -709,9 +851,9 @@ export class GameScene extends Phaser.Scene {
       this.environment.strokePath();
     }
 
-    this.environment.lineStyle(8, 0x102f35, 0.8);
+    this.environment.lineStyle(6, 0x0f2429, 0.75);
     this.environment.strokeRect(4, 4, WORLD.width - 8, WORLD.height - 8);
-    this.environment.lineStyle(2, 0x74f7d1, 0.16);
+    this.environment.lineStyle(1.4, 0x6ac2a5, 0.12);
     this.environment.strokeRect(18, 18, WORLD.width - 36, WORLD.height - 36);
   }
 }

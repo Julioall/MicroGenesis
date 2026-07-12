@@ -81,7 +81,7 @@ export class HudController {
 
     this.divideButton.disabled = snapshot.matter < 18 || snapshot.energy < 12 || snapshot.gameOver;
     this.quorumButton.disabled = snapshot.cells < 3 || snapshot.gameOver;
-    this.biofilmButton.disabled = !snapshot.biofilm && (snapshot.phase !== 'Colônia' || snapshot.roleCounts.builder < 2);
+    this.biofilmButton.disabled = !snapshot.biofilm && ((snapshot.phase !== 'Colônia' && snapshot.phase !== 'Rede') || snapshot.roleCounts.builder < 2);
 
     this.roleButtons.forEach((button) => {
       const role = button.dataset.role as CellRole;
